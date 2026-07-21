@@ -1,0 +1,8 @@
+streamlit
+langgraph
+langchain
+google-genai
+pillow
+python-dotenv
+requests
+GitPython
