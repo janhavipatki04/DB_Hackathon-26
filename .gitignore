@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.pyc
+
+# Virtual Environment
+.venv/
+
+# Environment Variables
+.env
+
+# IDE
+.idea/
+
+# Streamlit
+.streamlit/secrets.toml
+
+# Generated Files
+generated/
+
+# OS
+.DS_Store
+Thumbs.db
