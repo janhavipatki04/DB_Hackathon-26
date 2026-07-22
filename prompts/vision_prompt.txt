@@ -1,0 +1,18 @@
+Analyze the uploaded cloud architecture diagram.
+Detect every GCP (Google Cloud Platform) service shown.
+Infer strongly implied GCP resources if obvious from context.
+
+Return ONLY valid JSON with no markdown wrapping, no extra explanation, and no leading/trailing text.
+
+Expected JSON format:
+{
+    "architecture_name": "Name or brief description of architecture",
+    "resources": [
+        {
+            "service": "Service Name (e.g. Cloud Run, Cloud SQL, Cloud Storage)",
+            "count": 1,
+            "reason": "Brief rationale for detection or inference",
+            "confidence": 0.95
+        }
+    ]
+}
