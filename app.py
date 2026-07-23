@@ -1,6 +1,8 @@
 import json
 import os
+# pyrefly: ignore [missing-import]
 import streamlit as st
+# pyrefly: ignore [missing-import]
 from PIL import Image
 
 from agents.configuration_agent import ConfigurationAgent
@@ -9,6 +11,9 @@ from agents.vision_agent import VisionAgent
 from utils.resource_normalizer import normalize_resources
 from utils.validators import validate_resource_config
 from workflows.langgraph_workflow import run_langgraph_workflow
+from agents.terraform_ai_agent import TerraformAIAgent
+from agents.terraform_validator import TerraformValidator
+from agents.github_agent import GitHubAgent
 
 st.set_page_config(
     page_title="Enterprise Cloud Copilot",
@@ -20,6 +25,7 @@ st.set_page_config(
 UPLOAD_DIR = os.path.join("generated", "uploads")
 os.makedirs(UPLOAD_DIR, exist_ok=True)
 os.makedirs("generated", exist_ok=True)
+os.makedirs("terraform", exist_ok=True)
 
 # Initialize Agents
 observer = ObserverAgent()
@@ -50,14 +56,31 @@ if "langgraph_execution_steps" not in st.session_state:
 if "execution_plan_approved" not in st.session_state:
     st.session_state.execution_plan_approved = False
 
-# Step Navigation Progress Bar (6 Steps)
+if "terraform_generated" not in st.session_state:
+    st.session_state.terraform_generated = False
+
+if "terraform_files" not in st.session_state:
+    st.session_state.terraform_files = {}
+
+if "terraform_approved_files" not in st.session_state:
+    st.session_state.terraform_approved_files = {}
+
+if "terraform_generation_errors" not in st.session_state:
+    st.session_state.terraform_generation_errors = []
+
+if "logged_observer_stages" not in st.session_state:
+    st.session_state.logged_observer_stages = set()
+
+# Step Navigation Progress Bar (8 Steps)
 steps = [
     "Step 1: Upload",
     "Step 2: Detect Resources",
     "Step 3: Configure",
     "Step 4: Review Infrastructure",
     "Step 5: Execution Planning",
-    "Step 6: Approve Execution Plan"
+    "Step 6: Approve Execution Plan",
+    "Step 7: Generate Terraform",
+    "Step 8: Deployment Dashboard"
 ]
 
 step_cols = st.columns(len(steps))
@@ -457,14 +480,14 @@ elif st.session_state.current_step == 6:
             json_str = json.dumps(plan_data, indent=2)
 
             st.divider()
-            c_dl, c_restart = st.columns([2, 2])
+            c_dl, c_restart, c_next = st.columns([1.5, 1.5, 2])
             with c_dl:
                 st.download_button(
                     label="📥 Download JSON (execution_plan.json)",
                     data=json_str,
                     file_name="execution_plan.json",
                     mime="application/json",
-                    type="primary",
+                    type="secondary",
                     use_container_width=True
                 )
             with c_restart:
@@ -476,6 +499,227 @@ elif st.session_state.current_step == 6:
                     st.session_state.spec_json = None
                     st.session_state.langgraph_execution_steps = None
                     st.session_state.execution_plan_approved = False
+                    st.session_state.terraform_generated = False
+                    st.session_state.terraform_files = {}
+                    st.session_state.terraform_approved_files = {}
+                    st.session_state.terraform_generation_errors = []
+                    st.rerun()
+            with c_next:
+                if st.button("Generate Terraform ➔", type="primary", use_container_width=True):
+                    st.session_state.current_step = 7
+                    st.rerun()
+
+# ==============================================================================
+# STEP 7: Generate Terraform (AI & Validation)
+# ==============================================================================
+elif st.session_state.current_step == 7:
+    st.subheader("Step 7: AI Terraform Generation & Review")
+    st.write("Generate, review, edit, and approve Terraform configurations.")
+
+    plan_file = os.path.join("generated", "execution_plan.json")
+    spec_file = os.path.join("generated", "infrastructure_spec.json")
+
+    if not os.path.exists(plan_file) or not os.path.exists(spec_file):
+        st.error("Missing required specification or plan files. Please return to Step 6.")
+        if st.button("⬅ Back to Step 6"):
+            st.session_state.current_step = 6
+            st.rerun()
+    else:
+        # Generation Trigger
+        if not st.session_state.terraform_generated:
+            if st.button("🤖 Generate Terraform Code", type="primary", use_container_width=True):
+                with st.spinner("Gemini AI is generating Terraform..."):
+                    observer.log("Terraform AI Agent Started")
+                    tf_agent = TerraformAIAgent(spec_path=spec_file, exec_plan_path=plan_file)
+                    generated_files = tf_agent.generate_terraform(observer=observer)
+                    
+                    observer.log("Terraform Generation Completed. Validating...")
+                    tf_validator = TerraformValidator()
+                    
+                    # Store generated files in session state to allow editing
+                    st.session_state.terraform_files = generated_files
+                    
+                    # Validate all files
+                    validation_errors = []
+
+                    flat_files = {}
+                    plugin_to_service = {}
+
+                    for plugin_name, service_data in generated_files.items():
+                        service = service_data["service_name"]
+                        plugin_to_service[plugin_name] = service
+                        
+                        for filename, code in service_data["files"].items():
+                            display_name = f"{plugin_name}/{filename}"
+                            flat_files[display_name] = code
+                            
+                            errors = tf_validator.validate(display_name, code)
+                            if errors:
+                                for err in errors:
+                                    validation_errors.append(f"{display_name}: {err}")
+
+                    st.session_state.terraform_files = flat_files
+                    st.session_state.plugin_to_service = plugin_to_service
+                    st.session_state.terraform_generation_errors = validation_errors
+
+                    st.session_state.terraform_approved_files = {
+                        filename: False
+                        for filename in flat_files.keys()
+                    }
+
+                    st.session_state.terraform_generated = True
+                observer.log("Terraform Review Started")
+                st.rerun()
+        
+        # Terraform Explorer UI
+        if st.session_state.get("pr_creation_triggered"):
+            st.markdown("### 🚀 GitHub Integration")
+            with st.spinner("Executing GitHub GitOps Workflow..."):
+                observer.log("GitHub Agent Started")
+                gh_agent = GitHubAgent()
+                
+                observer.log("Creating Branch")
+                observer.log("Uploading Terraform")
+                observer.log("Creating Commit")
+                observer.log("Pushing Branch")
+                observer.log("Creating Pull Request")
+                
+                try:
+                    branch, commit_hash, pr_url = gh_agent.execute_workflow(
+                        st.session_state.terraform_files,
+                        commit_message="Add generated Terraform configuration",
+                        pr_title="Automated Terraform Infrastructure Update",
+                        pr_body="This PR contains automatically generated Terraform files."
+                    )
+                    observer.log("Pull Request Ready")
+                    st.session_state.pr_details = {
+                        "branch": branch,
+                        "commit": commit_hash,
+                        "url": pr_url
+                    }
+                    st.session_state.pr_creation_triggered = False
+                    st.session_state.pr_created = True
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"Failed to create PR: {e}")
+                    if st.button("Retry"):
+                        st.session_state.pr_creation_triggered = False
+                        st.rerun()
+                    st.stop()
+                    
+        elif st.session_state.get("pr_created"):
+            pr_details = st.session_state.pr_details
+            st.success("✅ Pull Request Created Successfully")
+            st.write(f"**Branch:** `{pr_details['branch']}`")
+            st.write(f"**Commit:** `{pr_details['commit']}`")
+            st.write(f"**Pull Request:** {pr_details['url']}")
+            st.link_button("Open Pull Request", pr_details['url'])
+            
+        elif st.session_state.terraform_generated:
+            st.markdown("### 📂 Terraform Explorer")
+            
+            if st.session_state.terraform_generation_errors:
+                st.warning("⚠️ Validation Warnings/Errors Detected in Generated Code:")
+                for err in st.session_state.terraform_generation_errors:
+                    st.markdown(f"- `{err}`")
+            
+            tf_files = st.session_state.terraform_files
+            file_names = list(tf_files.keys())
+            
+            if not file_names:
+                st.info("No Terraform files were generated.")
+            else:
+                total_files = len(tf_files)
+                approved_files_count = sum(1 for val in st.session_state.terraform_approved_files.values() if val)
+                
+                st.markdown("#### Terraform Review")
+                st.write(f"**Approved Files:** {approved_files_count} / {total_files}")
+                st.progress(approved_files_count / total_files if total_files > 0 else 0.0)
+                
+                st.divider()
+
+                plugins = {}
+                for display_name in tf_files.keys():
+                    plugin = display_name.split("/")[0]
+                    filename = display_name.split("/")[1]
+                    if plugin not in plugins:
+                        plugins[plugin] = []
+                    plugins[plugin].append(filename)
+                
+                for plugin, filenames in plugins.items():
+                    service_name = st.session_state.plugin_to_service.get(plugin, plugin)
+                    with st.expander(service_name, expanded=False):
+                        selected_filename = st.selectbox(
+                            "Select File",
+                            options=filenames,
+                            format_func=lambda x: f"{'✅' if st.session_state.terraform_approved_files.get(f'{plugin}/{x}') else '✏️'} {x}",
+                            key=f"select_{plugin}"
+                        )
+                        
+                        display_name = f"{plugin}/{selected_filename}"
+                        current_code = tf_files[display_name]
+                        
+                        st.markdown("---")
+                        st.markdown("Terraform Editor")
+                        
+                        edited_code = st.text_area(
+                            "resource code",
+                            value=current_code,
+                            height=400,
+                            key=f"editor_{display_name}",
+                            label_visibility="collapsed"
+                        )
+                        
+                        if st.button("Save Changes", key=f"save_{display_name}"):
+                            st.session_state.terraform_files[display_name] = edited_code
+                            st.success(f"Saved `{selected_filename}` in memory.")
+                            
+                        is_approved = st.session_state.terraform_approved_files.get(display_name, False)
+                        new_approval_status = st.checkbox(
+                            "Approve this file",
+                            value=is_approved,
+                            key=f"approve_{display_name}"
+                        )
+                        
+                        if new_approval_status != is_approved:
+                            st.session_state.terraform_approved_files[display_name] = new_approval_status
+                            st.rerun()
+                            
+                        st.markdown("---")
+                        if st.button(f"Accept All {service_name} Files", key=f"accept_all_{plugin}"):
+                            for fname in filenames:
+                                st.session_state.terraform_approved_files[f"{plugin}/{fname}"] = True
+                            observer.log(f"{service_name} Approved")
+                            st.rerun()
+
+            st.divider()
+            
+            # Final Approval Section
+            all_approved = all(st.session_state.terraform_approved_files.values()) if file_names else False
+            
+            if st.button("Accept All Terraform", use_container_width=True):
+                for key in st.session_state.terraform_approved_files:
+                    st.session_state.terraform_approved_files[key] = True
+                st.rerun()
+
+            c_regen, c_final = st.columns([1, 2])
+            
+            with c_regen:
+                if st.button("🔄 Regenerate All", use_container_width=True):
+                    st.session_state.terraform_generated = False
+                    st.session_state.terraform_files = {}
+                    st.session_state.terraform_approved_files = {}
+                    st.session_state.terraform_generation_errors = []
+                    st.rerun()
+                    
+            with c_final:
+                if st.button(
+                    "Approve & Create Pull Request",
+                    type="primary",
+                    disabled=not all_approved,
+                    use_container_width=True
+                ):
+                    st.session_state.pr_creation_triggered = True
                     st.rerun()
 
 st.divider()

@@ -1,6 +1,6 @@
 """Global configuration settings for Enterprise Cloud Copilot."""
 
-MODEL_NAME = "gemini-3.5-flash"
+MODEL_NAME = "gemini-flash-latest"
 
 UNKNOWN_PLUGIN = "unknown_plugin"
 

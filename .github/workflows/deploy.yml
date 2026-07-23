@@ -1,0 +1,97 @@
+name: Automated GCP Deployment
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    types: [ closed ]
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    name: Terraform GCP Deployment
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.merged == true)
+    runs-on: ubuntu-latest
+
+    env:
+      GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+      GCP_REGION: ${{ secrets.GCP_REGION }}
+      TF_LOG: INFO
+      TF_LOG_PATH: terraform.log
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.7.0"
+
+      - name: Terraform Init
+        id: init
+        run: |
+          if [ -d "terraform" ]; then
+            cd terraform
+          fi
+          terraform init
+
+      - name: Terraform Format Check
+        id: fmt
+        run: |
+          if [ -d "terraform" ]; then
+            cd terraform
+          fi
+          terraform fmt -check -recursive
+
+      - name: Terraform Validate
+        id: validate
+        run: |
+          if [ -d "terraform" ]; then
+            cd terraform
+          fi
+          terraform validate
+
+      - name: Terraform Plan
+        id: plan
+        run: |
+          if [ -d "terraform" ]; then
+            cd terraform
+          fi
+          terraform plan -out=tfplan -no-color | tee plan.log
+
+      - name: Terraform Apply
+        id: apply
+        run: |
+          if [ -d "terraform" ]; then
+            cd terraform
+          fi
+          terraform apply -auto-approve tfplan -no-color | tee apply.log
+
+      - name: Prepare Artifacts Directory
+        if: always()
+        run: |
+          mkdir -p artifacts
+          if [ -d "terraform" ]; then
+            [ -f terraform/tfplan ] && cp terraform/tfplan artifacts/ || true
+            [ -f terraform/plan.log ] && cp terraform/plan.log artifacts/ || true
+            [ -f terraform/apply.log ] && cp terraform/apply.log artifacts/ || true
+            [ -f terraform/terraform.log ] && cp terraform/terraform.log artifacts/ || true
+          fi
+          [ -f tfplan ] && cp tfplan artifacts/ || true
+          [ -f plan.log ] && cp plan.log artifacts/ || true
+          [ -f apply.log ] && cp apply.log artifacts/ || true
+          [ -f terraform.log ] && cp terraform.log artifacts/ || true
+
+      - name: Upload Terraform Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: terraform-execution-artifacts
+          path: artifacts/
